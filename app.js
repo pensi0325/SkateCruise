@@ -32,10 +32,30 @@ const state = {
   startTouched: false, // 手動で出発地を選んだら、遅れて届いた現在地で上書きしない
   routing: false,
   searching: false,
+  loadingMore: false,
   searchTarget: "dest", // "start" | "dest"（検索結果をどちらに設定するか）
-  lastResults: [],
+  lastResults: [], // 表示中の検索結果（近い順の先頭から shown 件）
   lastNote: null,
+  searchSession: null, // 「もっと見る」用に取得済み全候補と検索範囲を保持する
 };
+
+// 検索先の切り替えは地図の初期化より前に登録する。
+// MapLibre CDNの読み込み失敗等で後段が止まっても、ボタンだけは効くようにするため
+// （2027-01-01、実機で「検索先ボタンが動かない」報告への対策）。
+// renderResults は後方の関数宣言なので巻き上げで参照できる。
+function setSearchTarget(target) {
+  state.searchTarget = target;
+  for (const [id, value] of [["searchTargetStartBtn", "start"], ["searchTargetDestBtn", "dest"]]) {
+    $(id).classList.toggle("active", target === value);
+    $(id).setAttribute("aria-pressed", String(target === value));
+  }
+  const label = target === "start" ? "出発地" : "目的地";
+  $("searchInput").placeholder = `${label}を検索（例: コンビニ、銭湯）`;
+  $("searchInput").setAttribute("aria-label", `${label}を場所・店名・カテゴリで検索`);
+  if (state.lastResults.length) renderResults(state.lastResults, state.lastNote); // ボタン表示を切り替え
+}
+$("searchTargetStartBtn").addEventListener("click", () => setSearchTarget("start"));
+$("searchTargetDestBtn").addEventListener("click", () => setSearchTarget("dest"));
 
 function setStatus(text) { $("status").textContent = text; }
 function haversineKm(a, b) {
@@ -47,7 +67,11 @@ function haversineKm(a, b) {
 }
 function fmtKm(km) { return km < 1 ? `${Math.round(km * 1000)}m` : `${km.toFixed(2)}km`; }
 // 公開サーバーは「1ユーザー1秒1回」が目安。ホストごとに送信開始の間隔を空ける。
-const MIN_INTERVAL_MS = { [new URL(VALHALLA).host]: 1100, [new URL(NOMINATIM).host]: 1100 };
+const MIN_INTERVAL_MS = {
+  [new URL(VALHALLA).host]: 1100,
+  [new URL(NOMINATIM).host]: 1100,
+  [new URL(OVERPASS).host]: 1100,
+};
 const nextSlot = {};
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function waitTurn(host) {
@@ -347,7 +371,12 @@ const NAME_ALIASES = [
 
 // 検索の中心・距離・並びはすべて出発地基準（現在地ではない）
 function nearPoint() { return state.start; }
-function sortPlaces(places, limit = 12) {
+// 「もっと見る」: 1回に足す件数と、候補が尽きたときに広げる検索範囲。
+// カテゴリは半径、名前検索は Nominatim の範囲拡大→Overpass の名前一致（半径拡大）。
+const SEARCH_PAGE_SIZE = 12;
+const CATEGORY_RADII = [1500, 4000, 12000, 30000];
+const NAME_OVERPASS_RADII = [8000, 20000, 40000];
+function sortPlaces(places, limit = Infinity) {
   const near = nearPoint();
   const seen = new Set();
   return places
@@ -360,11 +389,12 @@ function sortPlaces(places, limit = 12) {
     })
     .slice(0, limit);
 }
-async function nominatimSearch(query) {
+async function nominatimSearch(query, { limit = 20, scale = 1 } = {}) {
   const near = nearPoint();
   const params = new URLSearchParams({
-    q: query, format: "jsonv2", limit: "20", "accept-language": "ja", countrycodes: "jp",
-    viewbox: [near.lng - 0.09, near.lat + 0.06, near.lng + 0.09, near.lat - 0.06].join(","),
+    q: query, format: "jsonv2", limit: String(limit), "accept-language": "ja", countrycodes: "jp",
+    viewbox: [near.lng - 0.09 * scale, near.lat + 0.06 * scale,
+      near.lng + 0.09 * scale, near.lat - 0.06 * scale].join(","),
     bounded: "0",
   });
   const raw = await fetchJson(`${NOMINATIM}/search?${params}`, {}, 20000);
@@ -399,27 +429,75 @@ function checkOverpass(raw) {
   if (/runtime error/i.test(raw.remark || "")) throw new Error("Overpassが時間切れになりました");
 }
 async function categorySearch(label) {
-  // 候補が少ないカテゴリは半径を自動で広げる
-  for (const radius of [1500, 4000, 12000]) {
-    const places = sortPlaces(await overpassPlaces([CATEGORIES[label]], radius, label));
-    if (places.length >= 5 || radius === 12000) return places.map((p) => ({ ...p, kind: label }));
+  // 候補が少ないカテゴリは半径を自動で広げる（初回は12kmまで）。
+  // 取得した全件を保持し、「もっと見る」で残りを出し、尽きたら半径を広げて取り直す。
+  for (let i = 0; i < CATEGORY_RADII.length; i++) {
+    const places = sortPlaces(await overpassPlaces([CATEGORIES[label]], CATEGORY_RADII[i], label));
+    if (places.length >= 5 || CATEGORY_RADII[i] === 12000) {
+      return { places: places.map((p) => ({ ...p, kind: label })), radiusIndex: i };
+    }
   }
-  return [];
+  return { places: [], radiusIndex: CATEGORY_RADII.length - 1 };
+}
+function escapeRegExp(text) { return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"); }
+async function nameOverpassPlaces(query, alias, radius) {
+  // Overpass の文字列リテラルを壊さないよう、引用符とバックスラッシュを逃がす
+  const pattern = (alias ? alias.regex : escapeRegExp(query)).replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  return overpassPlaces([
+    `nwr["name"~"${pattern}",i]`, `nwr["name:ja"~"${pattern}",i]`, `nwr["brand"~"${pattern}",i]`,
+  ], radius);
 }
 async function nameSearch(query) {
   const alias = NAME_ALIASES.find((g) => g.match.test(query));
   const variants = alias ? alias.variants : [query];
   const jobs = variants.map((v) => nominatimSearch(v));
-  if (alias) {
-    jobs.push(overpassPlaces([
-      `nwr["name"~"${alias.regex}",i]`, `nwr["brand"~"${alias.regex}",i]`,
-    ], 8000));
-  }
+  if (alias) jobs.push(nameOverpassPlaces(query, alias, NAME_OVERPASS_RADII[0]));
   const settled = await Promise.allSettled(jobs);
   const ok = settled.filter((r) => r.status === "fulfilled");
   if (!ok.length) throw settled[0].reason; // 全滅は「0件」ではなく失敗
   const results = sortPlaces(ok.flatMap((r) => r.value));
-  return { results, alias: Boolean(alias) };
+  // 「もっと見る」で範囲を広げる段取り: Nominatimを広く多く→Overpass名前一致の半径拡大。
+  // 表記ゆれ対応で初回に取った半径は飛ばす。
+  const stages = [{ nominatim: { limit: 40, scale: 3 } },
+    ...NAME_OVERPASS_RADII.filter((r) => !(alias && r === NAME_OVERPASS_RADII[0]))
+      .map((radius) => ({ overpassRadius: radius }))];
+  return { results, alias: Boolean(alias), stages };
+}
+// まだ出していない取得済み候補があるか、検索範囲をさらに広げられるか
+function searchHasMore(session) {
+  if (!session) return false;
+  if (session.shown < session.places.length) return true;
+  return session.type === "category"
+    ? session.radiusIndex < CATEGORY_RADII.length - 1
+    : session.stageIndex < session.stages.length;
+}
+// 範囲を1段広げて再取得し、既存候補と混ぜる。失敗時は段を進めない（再試行できる）。
+async function widenSearch(session) {
+  const before = session.places.length;
+  if (session.type === "category") {
+    const next = session.radiusIndex + 1;
+    const found = await overpassPlaces([CATEGORIES[session.query]], CATEGORY_RADII[next], session.query);
+    session.radiusIndex = next;
+    session.places = sortPlaces([...session.places,
+      ...found.map((p) => ({ ...p, kind: session.query }))]);
+  } else {
+    const stage = session.stages[session.stageIndex];
+    const alias = NAME_ALIASES.find((g) => g.match.test(session.query));
+    let found;
+    if (stage.nominatim) {
+      const variants = alias ? alias.variants : [session.query];
+      const settled = await Promise.allSettled(
+        variants.map((v) => nominatimSearch(v, stage.nominatim)));
+      const ok = settled.filter((r) => r.status === "fulfilled");
+      if (!ok.length) throw settled[0].reason;
+      found = ok.flatMap((r) => r.value);
+    } else {
+      found = await nameOverpassPlaces(session.query, alias, stage.overpassRadius);
+    }
+    session.stageIndex++;
+    session.places = sortPlaces([...session.places, ...found]);
+  }
+  return session.places.length - before;
 }
 
 function renderResults(places, note) {
@@ -433,8 +511,7 @@ function renderResults(places, note) {
     ul.append(li);
   }
   if (!places.length) {
-    ul.innerHTML += "<li class='hint'>見つかりませんでした。OpenStreetMapに未登録の店は出ないことがあります。</li>";
-    return;
+    ul.innerHTML += "<li class='hint'>近くでは見つかりませんでした。OpenStreetMapに未登録の店は出ないことがあります。</li>";
   }
   for (const place of places) {
     const li = document.createElement("li");
@@ -459,26 +536,71 @@ function renderResults(places, note) {
     li.append(btn);
     ul.append(li);
   }
+  // 末尾の「もっと見る」: 取得済みの残りを出し、尽きていれば範囲を広げて取り直す
+  const session = state.searchSession;
+  if (searchHasMore(session)) {
+    const li = document.createElement("li");
+    li.className = "more-row";
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "more-btn";
+    btn.textContent = state.loadingMore ? "読み込み中…" : "もっと見る（さらに遠くの候補）";
+    btn.disabled = state.searching;
+    btn.addEventListener("click", loadMoreResults);
+    li.append(btn);
+    ul.append(li);
+  } else if (session && session.shown > SEARCH_PAGE_SIZE) {
+    const li = document.createElement("li");
+    li.className = "hint";
+    li.textContent = "候補はここまでです。";
+    ul.append(li);
+  }
 }
 
-// 出発地が変わったら、表示中の検索結果の距離と並びを出発地基準で直す
-function refreshResultDistances() {
-  if (!state.lastResults.length) return;
-  renderResults(sortPlaces(state.lastResults), state.lastNote);
-}
-function setSearchTarget(target) {
-  state.searchTarget = target;
-  for (const [id, value] of [["searchTargetStartBtn", "start"], ["searchTargetDestBtn", "dest"]]) {
-    $(id).classList.toggle("active", target === value);
-    $(id).setAttribute("aria-pressed", String(target === value));
+async function loadMoreResults() {
+  const session = state.searchSession;
+  if (!session || state.searching || !searchHasMore(session)) return;
+  state.searching = true;
+  state.loadingMore = true;
+  const submit = $("searchForm").querySelector("button");
+  submit.disabled = true;
+  renderResults(session.places.slice(0, session.shown), state.lastNote); // ボタンを無効化して再描画
+  try {
+    if (session.shown < session.places.length) {
+      session.shown = Math.min(session.places.length, session.shown + SEARCH_PAGE_SIZE);
+      setStatus(`${session.shown}件表示中（距離は出発地から近い順）`);
+    } else {
+      setStatus("検索範囲を広げて、さらに遠くの候補を探しています…");
+      const added = await widenSearch(session);
+      if (added > 0) {
+        session.shown = Math.min(session.places.length, session.shown + SEARCH_PAGE_SIZE);
+        setStatus(`${session.shown}件表示中（距離は出発地から近い順）`);
+      } else {
+        setStatus(searchHasMore(session)
+          ? "この範囲では新しい候補がありませんでした。もう一度押すとさらに広げます"
+          : "これ以上遠くの候補は見つかりませんでした");
+      }
+    }
+  } catch (err) {
+    setStatus(`候補の追加取得に失敗しました（${err.message}）。時間をおいて試してください`);
+  } finally {
+    state.searching = false;
+    state.loadingMore = false;
+    submit.disabled = false;
+    if (state.searchSession === session) {
+      renderResults(session.places.slice(0, session.shown), state.lastNote);
+    }
   }
-  const label = target === "start" ? "出発地" : "目的地";
-  $("searchInput").placeholder = `${label}を検索（例: コンビニ、銭湯）`;
-  $("searchInput").setAttribute("aria-label", `${label}を場所・店名・カテゴリで検索`);
-  if (state.lastResults.length) renderResults(state.lastResults, state.lastNote); // ボタン表示を切り替え
 }
-$("searchTargetStartBtn").addEventListener("click", () => setSearchTarget("start"));
-$("searchTargetDestBtn").addEventListener("click", () => setSearchTarget("dest"));
+
+// 出発地が変わったら、検索結果の距離と並びを出発地基準で直す（未表示分も含め全体）
+function refreshResultDistances() {
+  const session = state.searchSession;
+  if (!session) return;
+  session.places = sortPlaces(session.places);
+  renderResults(session.places.slice(0, session.shown), state.lastNote);
+}
+// setSearchTarget と検索先ボタンの登録は、地図初期化より前（ファイル冒頭）にある。
 
 const RECENT_KEY = "skate-map-web:recent-categories:v1";
 function renderChips() {
@@ -501,27 +623,37 @@ async function runSearch(query) {
   const submit = $("searchForm").querySelector("button");
   submit.disabled = true;
   $("searchResults").innerHTML = "";
-  state.lastResults = []; state.lastNote = null;
-  let count = 0;
+  state.lastResults = []; state.lastNote = null; state.searchSession = null;
   setStatus(`「${query}」を検索中…`);
   try {
+    let note = null;
     if (CATEGORIES[query]) {
       const recent = [query, ...(JSON.parse(localStorage.getItem(RECENT_KEY) || "[]"))].filter((v, i, a) => a.indexOf(v) === i).slice(0, 3);
       localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
       renderChips();
-      const found = await categorySearch(query);
-      count = found.length;
-      renderResults(found);
+      const { places, radiusIndex } = await categorySearch(query);
+      state.searchSession = {
+        type: "category", query, places, radiusIndex,
+        shown: Math.min(SEARCH_PAGE_SIZE, places.length),
+      };
     } else {
-      const { results, alias } = await nameSearch(query);
+      const { results, alias, stages } = await nameSearch(query);
       const near = results[0];
-      const note = alias && (!near || near.distanceKm > 3)
+      note = alias && (!near || near.distanceKm > 3)
         ? "近くの店舗がOpenStreetMapに未登録の可能性があります。カテゴリ「コインランドリー」でも探せます。"
         : null;
-      count = results.length;
-      renderResults(results, note);
+      state.searchSession = {
+        type: "name", query, places: results, stages, stageIndex: 0,
+        shown: Math.min(SEARCH_PAGE_SIZE, results.length),
+      };
     }
-    setStatus(count ? `検索結果から${state.searchTarget === "start" ? "出発地" : "目的地"}を選んでください（距離は出発地から）` : "見つかりませんでした");
+    const session = state.searchSession;
+    renderResults(session.places.slice(0, session.shown), note);
+    setStatus(session.shown
+      ? `検索結果から${state.searchTarget === "start" ? "出発地" : "目的地"}を選んでください（距離は出発地から）`
+      : searchHasMore(session)
+        ? "近くでは見つかりませんでした。「もっと見る」で検索範囲を広げられます"
+        : "見つかりませんでした");
   } catch (err) {
     setStatus(`検索に失敗しました（${err.message}）。時間をおいて試してください`);
   } finally {
