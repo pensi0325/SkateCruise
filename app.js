@@ -905,5 +905,17 @@ function updateCurrentSegment() {
 
 /* ---------- PWA ---------- */
 if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
-  navigator.serviceWorker.register("sw.js").catch(() => { /* 登録失敗でも通常表示は続く */ });
+  // 新版が出たら通常の再読み込みで切り替わるようにする。
+  // updateViaCache: "none" で sw.js 自体をHTTPキャッシュから読まない。
+  const hadController = Boolean(navigator.serviceWorker.controller);
+  let reloading = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    // 初回登録（旧版なし）ではリロードしない。新版への交代時だけ1回だけ。
+    if (!hadController || reloading) return;
+    reloading = true;
+    location.reload();
+  });
+  navigator.serviceWorker.register("sw.js", { updateViaCache: "none" })
+    .then((reg) => reg.update())
+    .catch(() => { /* 登録失敗でも通常表示は続く */ });
 }

@@ -11,7 +11,7 @@
 - ルート: Valhalla公開サーバー `https://valhalla1.openstreetmap.de`。`PROFILES` の3プロファイル（自転車／歩行／最短寄り）×代替候補を集め、各候補に `trace_attributes` を投げて区間分類し、重複を落としてスコア順に並べる。
 - 検索: Nominatim（近い順ソート）＋カテゴリはOverpass。混雑推定もOverpass（商店街way＋店舗POI）。
 - 登録地点・最近使ったカテゴリは localStorage（キー `skate-map-web:*`）。
-- PWA: `sw.js` はアプリ本体とMapLibre CDNだけキャッシュ。タイル・APIは素通し。更新時は `CACHE` の版番号を上げること。
+- PWA: `sw.js` はアプリ本体とMapLibre CDNだけキャッシュ。タイル・APIは素通し。更新時は `CACHE` の版番号を上げること。取得は network-first（3秒でキャッシュへフォールバック、オフライン時はキャッシュ）＋登録側 `updateViaCache: "none"` と controllerchange での自動リロードで、通常の再読み込みで新版に切り替わる。cache-first に戻さないこと（pushしても古い版が返り続けた、2027-01-01）。自分のキャッシュだけ削除・エラー応答を保存しない、は維持。
 
 ## 不変条件（壊さないでほしい点）
 
