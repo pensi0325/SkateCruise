@@ -1,0 +1,50 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;font-family:system-ui,-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;color:#17211b}
+#map{position:fixed;inset:0}
+#panel{position:fixed;z-index:2;top:10px;left:10px;width:min(430px,calc(100vw - 20px));max-height:calc(100dvh - 20px);overflow:auto;background:rgba(255,255,255,.96);border-radius:16px;box-shadow:0 8px 30px rgba(0,0,0,.25);padding:14px}
+body.map-only #panel{display:none}
+.title-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font-size:20px;margin:0}
+#status{margin:8px 0;color:#44554b;font-size:13px;min-height:1.4em}
+button{border:1px solid #b9c8be;background:#fff;border-radius:999px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer}
+button:hover{background:#eef6f1}
+button:disabled{opacity:.45;cursor:default}
+button.active{background:#1d7a4f;color:#fff;border-color:#1d7a4f}
+.point-row{display:flex;align-items:center;gap:7px;padding:7px 0;border-top:1px solid #e3ebe5}
+.dot{width:12px;height:12px;border-radius:50%;flex:none}
+.start-dot{background:#1d7a4f}.dest-dot{background:#d43d2a}
+.point-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.point-main span{font-size:13px;color:#44554b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#searchForm{display:flex;gap:7px;margin-top:10px}
+#searchInput{flex:1;min-width:0;border:1px solid #b9c8be;border-radius:999px;padding:8px 13px;font:inherit}
+#categoryChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+#searchResults,#places{list-style:none;margin:8px 0;padding:0}
+#searchResults li,#places li{display:flex;align-items:center;gap:7px;padding:8px 4px;border-top:1px solid #e3ebe5}
+.result-main{flex:1;min-width:0}
+.result-main strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.result-main span{font-size:12px;color:#5b6d61}
+.slider-row{display:flex;align-items:center;gap:9px;margin:12px 0 4px;font-size:13px}
+.slider-row input{flex:1}
+#routeBtn{width:100%;margin-top:9px;padding:11px;background:#1d7a4f;color:#fff;border-color:#1d7a4f;font-weight:700;font-size:15px}
+#routeBtn:disabled{background:#8db6a0}
+.candidate{width:100%;text-align:left;border-radius:12px;margin-top:8px;padding:10px;line-height:1.45}
+.candidate.selected{border-color:#1d7a4f;background:#e9f5ee;box-shadow:inset 0 0 0 1px #1d7a4f}
+.candidate .bar{display:flex;height:8px;border-radius:99px;overflow:hidden;margin-top:6px;background:#ddd}
+.candidate .bar i{display:block}
+details{margin-top:12px}
+summary{cursor:pointer;font-weight:700}
+#segments{margin:8px 0;padding-left:24px;font-size:13px;line-height:1.55}
+#segments .cls-skate{color:#137547}#segments .cls-caution{color:#b25e00}#segments .cls-walk{color:#c22f1d}
+.hint{font-size:12px;color:#66766c;line-height:1.5}
+#mapTools{position:fixed;z-index:2;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;align-items:center;gap:8px;background:rgba(255,255,255,.94);border-radius:999px;padding:8px;box-shadow:0 8px 30px rgba(0,0,0,.25)}
+#mapTools[hidden]{display:none}
+#currentSegment{flex:1;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.marker{width:22px;height:22px;border-radius:50%;border:3px solid #fff;box-shadow:0 2px 8px rgba(0,0,0,.4);display:grid;place-items:center;color:#fff;font-size:12px;font-weight:800}
+.marker.start{background:#1d7a4f}.marker.dest{background:#d43d2a}.marker.place{background:#e8a100;border-radius:6px}
+.marker.me{background:#2477d4;width:18px;height:18px}
+body.map-only .maplibregl-ctrl-bottom-right{bottom:calc(66px + env(safe-area-inset-bottom))}
+@media (max-width:640px){
+  /* 下部シートと重ならないよう、地図の出典表示は左上へ */
+  .maplibregl-ctrl-bottom-right,body.map-only .maplibregl-ctrl-bottom-right{top:0;bottom:auto;left:0;right:auto}
+  #panel{top:auto;bottom:0;left:0;width:100vw;max-height:58dvh;border-radius:18px 18px 0 0}
+}
