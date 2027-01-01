@@ -52,10 +52,18 @@ function setSearchTarget(target) {
   const label = target === "start" ? "出発地" : "目的地";
   $("searchInput").placeholder = `${label}を検索（例: コンビニ、銭湯）`;
   $("searchInput").setAttribute("aria-label", `${label}を場所・店名・カテゴリで検索`);
-  if (state.lastResults.length) renderResults(state.lastResults, state.lastNote); // ボタン表示を切り替え
+  // 距離の基準も検索先で変わる（出発地検索=現在地から、目的地検索=出発地から）ので
+  // 表示中の結果は距離・並びごと直して描き直す
+  if (state.searchSession) refreshResultDistances();
+  else if (state.lastResults.length) renderResults(state.lastResults, state.lastNote);
 }
 $("searchTargetStartBtn").addEventListener("click", () => setSearchTarget("start"));
 $("searchTargetDestBtn").addEventListener("click", () => setSearchTarget("dest"));
+// 「もっと見る」も地図初期化より前に登録する。ボタン自体は index.html に
+// 静的に置いてあり、結果の再描画で作り直さない。disabled にもしない
+// （読み込み中は aria-disabled 表示のみで、押せば状況をステータスに出す）。
+// 再生成＋disabled 判定では押せないボタンが残る事故が繰り返し起きた（2027-01-02）。
+$("moreResultsBtn").addEventListener("click", () => loadMoreResults());
 
 function setStatus(text) { $("status").textContent = text; }
 function haversineKm(a, b) {
@@ -200,7 +208,7 @@ function setStart(point) {
   startMarker.setLngLat([point.lng, point.lat]);
   updateRouteBtn();
   renderPlaces(); // 「○km先」を出発地に合わせて更新
-  refreshResultDistances(); // 検索結果の距離・並びも出発地基準に更新
+  refreshResultDistances(); // 検索結果の距離・並びも基準点に合わせて更新
 }
 function setDest(point) {
   if (moved(state.dest, point)) clearRoute();
@@ -225,7 +233,10 @@ function locate(moveMap) {
     (pos) => {
       state.me = { lat: pos.coords.latitude, lng: pos.coords.longitude };
       showMe();
-      if (!moveMap && state.startTouched) return; // 起動時の取得より手動指定を優先
+      if (!moveMap && state.startTouched) {
+        refreshResultDistances(); // 出発地検索の距離基準（現在地）が確定したので直す
+        return; // 起動時の取得より手動指定を優先
+      }
       setStart({ ...state.me, label: "現在地" });
       map.flyTo({ center: [state.me.lng, state.me.lat], zoom: Math.max(map.getZoom(), 16), offset: visibleOffset() });
       setStatus("出発地を現在地にしました。目的地を検索するか地図をタップしてください");
@@ -369,8 +380,15 @@ const NAME_ALIASES = [
   { match: /baluco|baluko|バルコ/i, variants: ["Baluko Laundry Place", "Baluko", "バルコ"], regex: "baluko|baluco|バルコ" },
 ];
 
-// 検索の中心・距離・並びはすべて出発地基準（現在地ではない）
-function nearPoint() { return state.start; }
+// 検索の中心・距離・並びの基準は検索先で変わる（2027-01-02、Pensi指定）:
+// 目的地検索は出発地から、出発地検索は自分の位置（現在地）から。
+// 現在地が取れていない間は出発地で代用し、表示も「出発地から」と正直に出す。
+function nearPoint() {
+  return state.searchTarget === "start" && state.me ? state.me : state.start;
+}
+function distanceBaseLabel() {
+  return state.searchTarget === "start" && state.me ? "現在地" : "出発地";
+}
 // 「もっと見る」: 1回に足す件数と、候補が尽きたときに広げる検索範囲。
 // カテゴリは半径、名前検索は Nominatim の範囲拡大→Overpass の名前一致（半径拡大）。
 const SEARCH_PAGE_SIZE = 12;
@@ -518,7 +536,7 @@ function renderResults(places, note) {
     li.innerHTML = `<div class="result-main"><strong></strong><span></span></div>`;
     li.querySelector("strong").textContent = place.name;
     li.querySelector("span").textContent =
-      [place.kind, `出発地から${fmtKm(place.distanceKm)}`, place.displayName].filter(Boolean).join(" ・ ");
+      [place.kind, `${distanceBaseLabel()}から${fmtKm(place.distanceKm)}`, place.displayName].filter(Boolean).join(" ・ ");
     const btn = document.createElement("button");
     const target = state.searchTarget;
     btn.textContent = target === "start" ? "出発地にする" : "目的地にする";
@@ -536,33 +554,33 @@ function renderResults(places, note) {
     li.append(btn);
     ul.append(li);
   }
-  // 末尾の「もっと見る」: 取得済みの残りを出し、尽きていれば範囲を広げて取り直す
+  updateMoreButton();
+}
+
+// 静的に置いた「もっと見る」ボタンの表示だけを更新する。
+// disabled には決してしない（押せないボタンが残る事故の再発防止）。
+// 読み込み中は文字と aria-disabled で示し、押されたら loadMoreResults が
+// ステータスで状況を返す。
+function updateMoreButton() {
   const session = state.searchSession;
-  if (searchHasMore(session)) {
-    const li = document.createElement("li");
-    li.className = "more-row";
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "more-btn";
-    btn.textContent = state.loadingMore ? "読み込み中…" : "もっと見る（さらに遠くの候補）";
-    // 検索中フラグで無効化しない: runSearch は finally で searching を戻す前に
-    // 結果を描画するため、state.searching を見るとボタンが無効のまま残る。
-    // 読み込み中だけ無効化し、連打は loadMoreResults 側のガードで止める。
-    btn.disabled = !!state.loadingMore;
-    btn.addEventListener("click", loadMoreResults);
-    li.append(btn);
-    ul.append(li);
-  } else if (session && session.shown > SEARCH_PAGE_SIZE) {
-    const li = document.createElement("li");
-    li.className = "hint";
-    li.textContent = "候補はここまでです。";
-    ul.append(li);
-  }
+  const btn = $("moreResultsBtn");
+  btn.disabled = false;
+  btn.hidden = !searchHasMore(session);
+  btn.textContent = state.loadingMore ? "読み込み中…" : "もっと見る（さらに遠くの候補）";
+  btn.setAttribute("aria-disabled", String(Boolean(state.loadingMore)));
+  $("moreResultsEnd").hidden = !(session && !searchHasMore(session) && session.shown > SEARCH_PAGE_SIZE);
 }
 
 async function loadMoreResults() {
   const session = state.searchSession;
-  if (!session || state.searching || !searchHasMore(session)) return;
+  // 無言で戻らない: 押したのに何も起きない、が一番分かりにくい
+  if (state.loadingMore) { setStatus("候補を読み込み中です。少し待ってください"); return; }
+  if (state.searching) { setStatus("検索中です。終わってから押してください"); return; }
+  if (!session || !searchHasMore(session)) {
+    setStatus("追加で表示できる候補はありません");
+    updateMoreButton();
+    return;
+  }
   state.searching = true;
   state.loadingMore = true;
   const submit = $("searchForm").querySelector("button");
@@ -571,13 +589,13 @@ async function loadMoreResults() {
   try {
     if (session.shown < session.places.length) {
       session.shown = Math.min(session.places.length, session.shown + SEARCH_PAGE_SIZE);
-      setStatus(`${session.shown}件表示中（距離は出発地から近い順）`);
+      setStatus(`${session.shown}件表示中（距離は${distanceBaseLabel()}から近い順）`);
     } else {
       setStatus("検索範囲を広げて、さらに遠くの候補を探しています…");
       const added = await widenSearch(session);
       if (added > 0) {
         session.shown = Math.min(session.places.length, session.shown + SEARCH_PAGE_SIZE);
-        setStatus(`${session.shown}件表示中（距離は出発地から近い順）`);
+        setStatus(`${session.shown}件表示中（距離は${distanceBaseLabel()}から近い順）`);
       } else {
         setStatus(searchHasMore(session)
           ? "この範囲では新しい候補がありませんでした。もう一度押すとさらに広げます"
@@ -596,7 +614,7 @@ async function loadMoreResults() {
   }
 }
 
-// 出発地が変わったら、検索結果の距離と並びを出発地基準で直す（未表示分も含め全体）
+// 基準点（出発地／現在地／検索先）が変わったら、検索結果の距離と並びを直す（未表示分も含め全体）
 function refreshResultDistances() {
   const session = state.searchSession;
   if (!session) return;
@@ -627,6 +645,7 @@ async function runSearch(query) {
   submit.disabled = true;
   $("searchResults").innerHTML = "";
   state.lastResults = []; state.lastNote = null; state.searchSession = null;
+  updateMoreButton(); // 前回の「もっと見る」を残さない
   setStatus(`「${query}」を検索中…`);
   try {
     let note = null;
@@ -653,7 +672,7 @@ async function runSearch(query) {
     const session = state.searchSession;
     renderResults(session.places.slice(0, session.shown), note);
     setStatus(session.shown
-      ? `検索結果から${state.searchTarget === "start" ? "出発地" : "目的地"}を選んでください（距離は出発地から）`
+      ? `検索結果から${state.searchTarget === "start" ? "出発地" : "目的地"}を選んでください（距離は${distanceBaseLabel()}から）`
       : searchHasMore(session)
         ? "近くでは見つかりませんでした。「もっと見る」で検索範囲を広げられます"
         : "見つかりませんでした");
@@ -662,10 +681,8 @@ async function runSearch(query) {
   } finally {
     state.searching = false;
     submit.disabled = false;
-    // 描画時点では searching=true だったため、完了後に描き直して
-    // 「もっと見る」等の無効化状態を確実に解く。
-    const session = state.searchSession;
-    if (session) renderResults(session.places.slice(0, session.shown), state.lastNote);
+    // 失敗時も「もっと見る」の表示を実態に合わせる（成功時は描画済み）
+    updateMoreButton();
   }
 }
 $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch($("searchInput").value); });

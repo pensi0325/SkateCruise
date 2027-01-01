@@ -12,7 +12,7 @@
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet" crossorigin="anonymous">
 <!-- 版クエリ: 新しいindex.htmlに古いapp.js/style.cssが組み合わさる
      キャッシュ混在を防ぐ。更新時は数字を上げること -->
-<link href="style.css?v=7" rel="stylesheet">
+<link href="style.css?v=8" rel="stylesheet">
 </head>
 <body>
 <div id="map" aria-label="地図"></div>
@@ -49,6 +49,11 @@
   </form>
   <div id="categoryChips" aria-label="よく使うカテゴリ"></div>
   <ul id="searchResults"></ul>
+  <!-- 「もっと見る」は結果リストの再描画で作り直さず、静的に置く。
+       再生成＋disabled 判定だと、キャッシュ混在や描画タイミングで
+       押せないボタンが残る事故が繰り返し起きたため（2027-01-02） -->
+  <button id="moreResultsBtn" type="button" class="more-btn" hidden>もっと見る（さらに遠くの候補）</button>
+  <p id="moreResultsEnd" class="hint" hidden>候補はここまでです。</p>
 
   <label class="slider-row">
     <span>大通り・混雑の回避</span>
@@ -78,6 +83,6 @@
 </div>
 
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js" crossorigin="anonymous"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>
