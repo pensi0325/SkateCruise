@@ -7,7 +7,7 @@
 // ?v=2 のようなクエリを付けないと新版が見えなかった（2027-01-01）。
 // network-first なら通常の再読み込みで新版になり、オフライン時だけ
 // キャッシュに落ちるので「最低限開ける」は維持される。
-const CACHE = "skate-map-web-v6";
+const CACHE = "skate-map-web-v7";
 const ASSETS = [
   ".",
   "index.html",

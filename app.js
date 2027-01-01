@@ -545,7 +545,10 @@ function renderResults(places, note) {
     btn.type = "button";
     btn.className = "more-btn";
     btn.textContent = state.loadingMore ? "読み込み中…" : "もっと見る（さらに遠くの候補）";
-    btn.disabled = state.searching;
+    // 検索中フラグで無効化しない: runSearch は finally で searching を戻す前に
+    // 結果を描画するため、state.searching を見るとボタンが無効のまま残る。
+    // 読み込み中だけ無効化し、連打は loadMoreResults 側のガードで止める。
+    btn.disabled = !!state.loadingMore;
     btn.addEventListener("click", loadMoreResults);
     li.append(btn);
     ul.append(li);
@@ -659,6 +662,10 @@ async function runSearch(query) {
   } finally {
     state.searching = false;
     submit.disabled = false;
+    // 描画時点では searching=true だったため、完了後に描き直して
+    // 「もっと見る」等の無効化状態を確実に解く。
+    const session = state.searchSession;
+    if (session) renderResults(session.places.slice(0, session.shown), state.lastNote);
   }
 }
 $("searchForm").addEventListener("submit", (e) => { e.preventDefault(); runSearch($("searchInput").value); });
