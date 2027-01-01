@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>スケボー地図</title>
-<meta name="description" content="交通量が少なく舗装の良い道を優先し、大通りと混雑区間は歩く前提で色分けするスケートボード用ルート地図。">
+<title>SkateCruise</title>
+<meta name="description" content="SkateCruise — 交通量が少なく舗装の良い道を優先し、大通りと混雑区間は歩く前提で色分けするスケートボード用ルート地図。">
 <meta name="theme-color" content="#1d7a4f">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
@@ -17,7 +17,7 @@
 
 <header id="panel">
   <div class="title-row">
-    <h1>🛹 スケボー地図</h1>
+    <h1>🛹 SkateCruise</h1>
     <button id="fullscreenBtn" type="button">地図だけ表示</button>
   </div>
   <p id="status" role="status">現在地を取得しています…</p>
@@ -36,8 +36,13 @@
     <button id="saveDestBtn" type="button" disabled>★登録</button>
   </div>
 
+  <div class="search-target" role="group" aria-label="検索先">
+    <span>検索先</span>
+    <button id="searchTargetStartBtn" type="button" aria-pressed="false">出発地</button>
+    <button id="searchTargetDestBtn" type="button" class="active" aria-pressed="true">目的地</button>
+  </div>
   <form id="searchForm">
-    <input id="searchInput" type="search" aria-label="場所・店名・カテゴリで検索" placeholder="場所・店名・カテゴリ（例: コンビニ、銭湯）" autocomplete="off">
+    <input id="searchInput" type="search" aria-label="目的地を場所・店名・カテゴリで検索" placeholder="目的地を検索（例: コンビニ、銭湯）" autocomplete="off">
     <button type="submit">検索</button>
   </form>
   <div id="categoryChips" aria-label="よく使うカテゴリ"></div>

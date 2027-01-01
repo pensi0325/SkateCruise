@@ -1,6 +1,6 @@
 "use strict";
 /*
- * スケボー地図 Web版
+ * SkateCruise（スケボー地図 Web版）
  * 試作Space（sukebodi-tu-shi-zuo）のサーバー側ロジックをブラウザへ移植したもの。
  * - 地図: MapLibre GL JS + OpenFreeMap（キー不要）
  * - ルート候補: Valhalla公開サーバー（FOSSGIS）の bicycle / pedestrian
@@ -32,6 +32,9 @@ const state = {
   startTouched: false, // 手動で出発地を選んだら、遅れて届いた現在地で上書きしない
   routing: false,
   searching: false,
+  searchTarget: "dest", // "start" | "dest"（検索結果をどちらに設定するか）
+  lastResults: [],
+  lastNote: null,
 };
 
 function setStatus(text) { $("status").textContent = text; }
@@ -173,6 +176,7 @@ function setStart(point) {
   startMarker.setLngLat([point.lng, point.lat]);
   updateRouteBtn();
   renderPlaces(); // 「○km先」を出発地に合わせて更新
+  refreshResultDistances(); // 検索結果の距離・並びも出発地基準に更新
 }
 function setDest(point) {
   if (moved(state.dest, point)) clearRoute();
@@ -341,7 +345,8 @@ const NAME_ALIASES = [
   { match: /baluco|baluko|バルコ/i, variants: ["Baluko Laundry Place", "Baluko", "バルコ"], regex: "baluko|baluco|バルコ" },
 ];
 
-function nearPoint() { return state.me || state.start; }
+// 検索の中心・距離・並びはすべて出発地基準（現在地ではない）
+function nearPoint() { return state.start; }
 function sortPlaces(places, limit = 12) {
   const near = nearPoint();
   const seen = new Set();
@@ -418,6 +423,8 @@ async function nameSearch(query) {
 }
 
 function renderResults(places, note) {
+  state.lastResults = places;
+  state.lastNote = note || null;
   const ul = $("searchResults");
   ul.innerHTML = "";
   if (note) {
@@ -434,18 +441,44 @@ function renderResults(places, note) {
     li.innerHTML = `<div class="result-main"><strong></strong><span></span></div>`;
     li.querySelector("strong").textContent = place.name;
     li.querySelector("span").textContent =
-      [place.kind, fmtKm(place.distanceKm), place.displayName].filter(Boolean).join(" ・ ");
+      [place.kind, `出発地から${fmtKm(place.distanceKm)}`, place.displayName].filter(Boolean).join(" ・ ");
     const btn = document.createElement("button");
-    btn.textContent = "目的地にする";
+    const target = state.searchTarget;
+    btn.textContent = target === "start" ? "出発地にする" : "目的地にする";
     btn.addEventListener("click", () => {
-      setDest({ lat: place.lat, lng: place.lng, label: place.name });
+      if (target === "start") {
+        state.startTouched = true; // 遅れて届いた現在地で上書きしない
+        setStart({ lat: place.lat, lng: place.lng, label: place.name });
+        setStatus(`出発地を「${place.name}」にしました`);
+      } else {
+        setDest({ lat: place.lat, lng: place.lng, label: place.name });
+        setStatus(`目的地を「${place.name}」にしました。「ルートを出す」を押してください`);
+      }
       map.flyTo({ center: [place.lng, place.lat], zoom: Math.max(map.getZoom(), 15), offset: visibleOffset() });
-      setStatus(`目的地を「${place.name}」にしました。「ルートを出す」を押してください`);
     });
     li.append(btn);
     ul.append(li);
   }
 }
+
+// 出発地が変わったら、表示中の検索結果の距離と並びを出発地基準で直す
+function refreshResultDistances() {
+  if (!state.lastResults.length) return;
+  renderResults(sortPlaces(state.lastResults), state.lastNote);
+}
+function setSearchTarget(target) {
+  state.searchTarget = target;
+  for (const [id, value] of [["searchTargetStartBtn", "start"], ["searchTargetDestBtn", "dest"]]) {
+    $(id).classList.toggle("active", target === value);
+    $(id).setAttribute("aria-pressed", String(target === value));
+  }
+  const label = target === "start" ? "出発地" : "目的地";
+  $("searchInput").placeholder = `${label}を検索（例: コンビニ、銭湯）`;
+  $("searchInput").setAttribute("aria-label", `${label}を場所・店名・カテゴリで検索`);
+  if (state.lastResults.length) renderResults(state.lastResults, state.lastNote); // ボタン表示を切り替え
+}
+$("searchTargetStartBtn").addEventListener("click", () => setSearchTarget("start"));
+$("searchTargetDestBtn").addEventListener("click", () => setSearchTarget("dest"));
 
 const RECENT_KEY = "skate-map-web:recent-categories:v1";
 function renderChips() {
@@ -468,6 +501,7 @@ async function runSearch(query) {
   const submit = $("searchForm").querySelector("button");
   submit.disabled = true;
   $("searchResults").innerHTML = "";
+  state.lastResults = []; state.lastNote = null;
   let count = 0;
   setStatus(`「${query}」を検索中…`);
   try {
@@ -487,7 +521,7 @@ async function runSearch(query) {
       count = results.length;
       renderResults(results, note);
     }
-    setStatus(count ? "検索結果から目的地を選んでください" : "見つかりませんでした");
+    setStatus(count ? `検索結果から${state.searchTarget === "start" ? "出発地" : "目的地"}を選んでください（距離は出発地から）` : "見つかりませんでした");
   } catch (err) {
     setStatus(`検索に失敗しました（${err.message}）。時間をおいて試してください`);
   } finally {

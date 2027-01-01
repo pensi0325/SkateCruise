@@ -1,6 +1,6 @@
 // アプリ本体だけをキャッシュする。地図タイルとルート計算は常にネットワーク。
 // 版を上げたら CACHE の番号を変えること。
-const CACHE = "skate-map-web-v2";
+const CACHE = "skate-map-web-v3";
 const ASSETS = [
   ".",
   "index.html",

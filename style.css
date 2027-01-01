@@ -15,7 +15,8 @@ button.active{background:#1d7a4f;color:#fff;border-color:#1d7a4f}
 .start-dot{background:#1d7a4f}.dest-dot{background:#d43d2a}
 .point-main{flex:1;min-width:0;display:flex;flex-direction:column}
 .point-main span{font-size:13px;color:#44554b;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#searchForm{display:flex;gap:7px;margin-top:10px}
+.search-target{display:flex;align-items:center;gap:7px;margin-top:10px;font-size:13px;color:#44554b}
+#searchForm{display:flex;gap:7px;margin-top:8px}
 #searchInput{flex:1;min-width:0;border:1px solid #b9c8be;border-radius:999px;padding:8px 13px;font:inherit}
 #categoryChips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 #searchResults,#places{list-style:none;margin:8px 0;padding:0}
